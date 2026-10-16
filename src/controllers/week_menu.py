@@ -55,6 +55,7 @@ from src.plan_store import (
     save_tag_constraints,
     save_week_menu,
     set_grocery_line_shop,
+    reserve_inventory_message,
     sync_inventory_reservations,
     unmark_already_have_line,
     unmark_to_check_line,
@@ -378,25 +379,6 @@ class WeekMenuController(Controller):
 
         return build_grocery_list(entries)
 
-    @staticmethod
-    async def _reserve_inventory_message(
-        user_id: int, line_keys: set[str]
-    ) -> str | None:
-        """Reserve inventory for the given lines and describe what moved.
-
-        Returns:
-            A flash message when any line moved to the already-have list.
-        """
-        count = await sync_inventory_reservations(user_id, line_keys)
-        if not count:
-            return None
-        noun = (
-            t("message.week_menu.noun_grocery")
-            if count == 1
-            else t("message.week_menu.noun_groceries")
-        )
-        return t("message.week_menu.reserved_from_inventory", count=count, noun=noun)
-
     async def _replace_grocery_list(self, request: Request, user_id: int) -> str | None:
         """Regenerate the grocery list from the week menu and reserve inventory.
 
@@ -406,7 +388,7 @@ class WeekMenuController(Controller):
         items = await self._grocery_items_from_week_menu(request)
         await reset_grocery_plan(user_id)
         await save_grocery_list(user_id, items)
-        return await self._reserve_inventory_message(
+        return await reserve_inventory_message(
             user_id,
             {grocery_line_key(item["ingredient_id"], item["unit"]) for item in items},
         )
@@ -745,7 +727,7 @@ class WeekMenuController(Controller):
                 grocery_line_key(item["ingredient_id"], item["unit"])
                 for item in existing
             }
-            inventory_message = await self._reserve_inventory_message(
+            inventory_message = await reserve_inventory_message(
                 user_id,
                 {
                     grocery_line_key(item["ingredient_id"], item["unit"])
@@ -842,7 +824,7 @@ class WeekMenuController(Controller):
                     count=count,
                     noun=noun,
                 )
-                inventory_message = await self._reserve_inventory_message(
+                inventory_message = await reserve_inventory_message(
                     user_id,
                     {
                         grocery_line_key(item["ingredient_id"], item["unit"])

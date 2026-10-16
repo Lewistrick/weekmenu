@@ -1,31 +1,35 @@
-{# One collapsible shelf; the htmx swap unit. Expects: shelf, view. #}
-<details class="shopping-shelf surface" id="shelf-{{ shelf.id }}"{% if shelf.open %} open{% endif %}>
+{# One collapsible shelf. Expects: shelf, view. js/shopping-queue.js updates it in place. #}
+<details class="shopping-shelf surface" id="shelf-{{ shelf.id }}"{% if shelf.open %} open{% endif %}
+    data-left-tpl="{{ t('shopping.shelf.left', count='{count}') }}" data-done-text="✓ {{ t('shopping.shelf.done') }}">
     <summary class="shopping-shelf-summary">
         <span class="shopping-shelf-title">{{ shelf.icon ~ " " if shelf.icon }}{{ shelf.name }}</span>
-        <span class="section-hint">{% if shelf.left %}{{ t('shopping.shelf.left', count=shelf.left) }}{% else %}✓ {{ t('shopping.shelf.done') }}{% endif %}</span>
+        <span class="section-hint shopping-shelf-status">{% if shelf.left %}{{ t('shopping.shelf.left', count=shelf.left) }}{% else %}✓ {{ t('shopping.shelf.done') }}{% endif %}</span>
     </summary>
     <ul class="shopping-items">
         {% for item in shelf.lines %}
-        {% set vals = {"ingredient_id": item.ingredient_id, "unit": item.unit, "shop_ref": view.ref, "shelf_id": shelf.id} %}
-        {% set basket_vals = {"ingredient_id": item.ingredient_id, "unit": item.unit, "shop_ref": view.ref, "shelf_id": shelf.id, "in_basket": 0 if item.in_basket else 1} %}
         <li class="swipe-row shopping-item{% if item.in_basket %} shopping-item--basket{% endif %}"
-            data-swipe-right=".shopping-basket-btn">
+            data-swipe-right=".shopping-basket-btn" data-ingredient-id="{{ item.ingredient_id }}" data-unit="{{ item.unit }}">
             <span class="shopping-item-name">{{ item.name }}</span>
             <span class="shopping-item-amount">{{ '%g' | format(item.quantity) }} {{ item.unit }}</span>
             <div class="shopping-item-actions">
-                <button type="button" class="btn btn-sm icon-btn shopping-basket-btn{% if item.in_basket %} icon-btn--active{% endif %}"
-                    hx-post="{{ base_path }}/shopping/basket"
-                    hx-vals='{{ basket_vals | tojson }}'
-                    hx-target="#shelf-{{ shelf.id }}" hx-swap="outerHTML"
-                    aria-pressed="{{ 'true' if item.in_basket else 'false' }}"
-                    title="{{ t('shopping.aria.out_of_basket') if item.in_basket else t('shopping.aria.basket') }}"
-                    aria-label="{{ t('shopping.aria.out_of_basket') if item.in_basket else t('shopping.aria.basket') }}">🛒</button>
-                {% if not item.in_basket %}
-                <button type="button" class="btn btn-sm icon-btn"
-                    hx-post="{{ base_path }}/shopping/to-check" hx-vals='{{ vals | tojson }}'
-                    hx-target="#shelf-{{ shelf.id }}" hx-swap="outerHTML"
-                    title="{{ t('grocery.aria.move_to_to_check') }}" aria-label="{{ t('grocery.aria.move_to_to_check') }}">?</button>
-                {% endif %}
+                <form method="post" action="{{ base_path }}/shopping/basket" data-queue="basket">
+                    <input type="hidden" name="ingredient_id" value="{{ item.ingredient_id }}" />
+                    <input type="hidden" name="unit" value="{{ item.unit }}" />
+                    <input type="hidden" name="shop_ref" value="{{ view.ref }}" />
+                    <input type="hidden" name="in_basket" value="{{ 0 if item.in_basket else 1 }}" />
+                    <button type="submit" class="btn btn-sm icon-btn shopping-basket-btn{% if item.in_basket %} icon-btn--active{% endif %}"
+                        aria-pressed="{{ 'true' if item.in_basket else 'false' }}"
+                        data-label-in="{{ t('shopping.aria.basket') }}" data-label-out="{{ t('shopping.aria.out_of_basket') }}"
+                        title="{{ t('shopping.aria.out_of_basket') if item.in_basket else t('shopping.aria.basket') }}"
+                        aria-label="{{ t('shopping.aria.out_of_basket') if item.in_basket else t('shopping.aria.basket') }}">🛒</button>
+                </form>
+                <form method="post" action="{{ base_path }}/shopping/to-check" data-queue="to-check"{% if item.in_basket %} hidden{% endif %}>
+                    <input type="hidden" name="ingredient_id" value="{{ item.ingredient_id }}" />
+                    <input type="hidden" name="unit" value="{{ item.unit }}" />
+                    <input type="hidden" name="shop_ref" value="{{ view.ref }}" />
+                    <button type="submit" class="btn btn-sm icon-btn"
+                        title="{{ t('grocery.aria.move_to_to_check') }}" aria-label="{{ t('grocery.aria.move_to_to_check') }}">?</button>
+                </form>
             </div>
         </li>
         {% endfor %}

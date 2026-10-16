@@ -21,7 +21,7 @@ from src.plan_store import (
     GROCERY_STATUS_TO_CHECK,
 )
 
-HTMX = {"HX-Request": "true"}
+QUEUE = {"X-Shopping-Queue": "1"}
 
 
 async def _line_in(
@@ -64,22 +64,20 @@ async def _to_basket(
     client: AsyncTestClient,
     ingredient: Ingredient,
     shop: Shop,
-    shelf_id: str,
     *,
     unit: str = "st",
     in_basket: str = "1",
 ):
-    """POST the basket toggle the way the shop page does (htmx)."""
+    """POST the basket toggle the way the shop page's send queue does."""
     return await client.post(
         "/shopping/basket",
         data={
             "ingredient_id": str(ingredient.id),
             "unit": unit,
             "shop_ref": str(shop.id),
-            "shelf_id": shelf_id,
             "in_basket": in_basket,
         },
-        headers=HTMX,
+        headers=QUEUE,
     )
 
 
@@ -115,7 +113,7 @@ async def test_picker_lists_shops_with_items_left(
     apple = await _line_in(test_client, default_user, "apple", shop=market)
     await _line_in(test_client, default_user, "pear", shop=market)
     await _line_in(test_client, default_user, "loose")
-    await _to_basket(test_client, apple, market, "none")
+    await _to_basket(test_client, apple, market)
 
     page = await test_client.get("/shopping")
 
@@ -195,7 +193,7 @@ async def test_swipe_and_buttons_are_wired_on_rows(
     test_client: AsyncTestClient,
     default_user: User,
 ) -> None:
-    """Rows can be swiped right to the basket button; the script is versioned."""
+    """Rows swipe to the basket button; buttons are queued forms; scripts versioned."""
     market = await Shop.create(owner=default_user, name="Market")
     await _line_in(test_client, default_user, "apple", shop=market)
 
@@ -203,9 +201,14 @@ async def test_swipe_and_buttons_are_wired_on_rows(
 
     assert 'data-swipe-right=".shopping-basket-btn"' in page.text
     assert 'class="swipe-row shopping-item"' in page.text
-    assert 'hx-post="/shopping/basket"' in page.text
-    assert 'hx-post="/shopping/to-check"' in page.text
+    assert 'action="/shopping/basket" data-queue="basket"' in page.text
+    assert 'action="/shopping/to-check" data-queue="to-check"' in page.text
+    assert "hx-post" not in page.text.split('id="shopping-progress"', 1)[1]
+    assert 'id="shopping-sync"' in page.text
+    assert f'data-owner="{default_user.id}"' in page.text
+    assert "data-queue-reload" not in page.text
     assert "/static/js/swipe-actions.js?v=" in page.text
+    assert "/static/js/shopping-queue.js?v=" in page.text
     assert "/static/css/shopping.css?v=" in page.text
 
 
@@ -221,21 +224,41 @@ async def test_basket_toggle_never_touches_the_inventory(
     market = await Shop.create(owner=default_user, name="Market")
     apple = await _line_in(test_client, default_user, "apple", shop=market)
 
-    on = await _to_basket(test_client, apple, market, "none")
+    on = await _to_basket(test_client, apple, market)
 
-    assert on.status_code in (200, 201)
+    # The queue only needs to know it arrived: no re-rendered shelf to wait for.
+    assert on.status_code == 204
+    assert on.content == b""
     assert await _status(default_user, apple) == GROCERY_STATUS_IN_BASKET
     assert not await InventoryItem.filter(owner_id=default_user.id).exists()
-    assert 'id="shelf-none"' in on.text
-    assert 'aria-pressed="true"' in on.text
-    assert 'hx-swap-oob="true"' in on.text
-    assert "1 of 1 in basket" in on.text
+    page = await test_client.get(f"/shopping/shop/{market.id}")
+    assert 'aria-pressed="true"' in page.text
+    assert "1 of 1 in basket" in page.text
 
-    off = await _to_basket(test_client, apple, market, "none", in_basket="0")
+    off = await _to_basket(test_client, apple, market, in_basket="0")
 
+    assert off.status_code == 204
     assert await _status(default_user, apple) == GROCERY_STATUS_ACTIVE
-    assert 'aria-pressed="false"' in off.text
+    page = await test_client.get(f"/shopping/shop/{market.id}")
+    assert 'aria-pressed="false"' in page.text
     assert not await InventoryItem.filter(owner_id=default_user.id).exists()
+
+
+@pytest.mark.asyncio
+async def test_basket_request_sent_twice_does_no_harm(
+    test_client: AsyncTestClient,
+    default_user: User,
+) -> None:
+    """A retried request (answer lost on a bad connection) sets the same state."""
+    market = await Shop.create(owner=default_user, name="Market")
+    apple = await _line_in(test_client, default_user, "apple", shop=market)
+
+    await _to_basket(test_client, apple, market)
+    again = await _to_basket(test_client, apple, market)
+
+    assert again.status_code == 204
+    assert await _status(default_user, apple) == GROCERY_STATUS_IN_BASKET
+    assert await GroceryListItem.filter(user_id=default_user.id).count() == 1
 
 
 @pytest.mark.asyncio
@@ -248,16 +271,18 @@ async def test_finished_shelf_folds_and_basket_rows_sink(
     apple = await _line_in(test_client, default_user, "apple", shop=market)
     await _line_in(test_client, default_user, "banana", shop=market)
 
-    first = await _to_basket(test_client, apple, market, "none")
+    await _to_basket(test_client, apple, market)
+    first = await test_client.get(f"/shopping/shop/{market.id}")
     shelf = _shelf(first.text, "none")
     assert " open" in first.text.split('id="shelf-none"', 1)[1].split(">", 1)[0]
     assert shelf.index("banana") < shelf.index("apple")
     assert "shopping-item--basket" in shelf
 
     banana = await Ingredient.get(owner_id=default_user.id, name="banana")
-    last = await _to_basket(test_client, banana, market, "none")
+    await _to_basket(test_client, banana, market)
+    last = await test_client.get(f"/shopping/shop/{market.id}")
     assert " open" not in last.text.split('id="shelf-none"', 1)[1].split(">", 1)[0]
-    assert "Done" in last.text
+    assert "Done" in _shelf(last.text, "none")
 
 
 @pytest.mark.asyncio
@@ -275,14 +300,15 @@ async def test_to_check_moves_line_off_the_page(
             "ingredient_id": str(apple.id),
             "unit": "st",
             "shop_ref": str(market.id),
-            "shelf_id": "none",
         },
-        headers=HTMX,
+        headers=QUEUE,
     )
 
+    assert response.status_code == 204
     assert await _status(default_user, apple) == GROCERY_STATUS_TO_CHECK
-    assert "<details" not in response.text
-    assert 'id="shopping-progress"' in response.text
+    page = await test_client.get(f"/shopping/shop/{market.id}")
+    assert 'id="shelf-' not in page.text
+    assert "Nothing to buy here." in page.text
     assert not await InventoryItem.filter(owner_id=default_user.id).exists()
 
 
@@ -301,7 +327,6 @@ async def test_actions_without_htmx_redirect_back_to_the_shop(
             "ingredient_id": str(apple.id),
             "unit": "st",
             "shop_ref": str(market.id),
-            "shelf_id": "none",
             "in_basket": "1",
         },
         follow_redirects=False,
@@ -321,7 +346,7 @@ async def test_basket_lines_are_muted_on_the_grocery_list_and_not_exported(
     market = await Shop.create(owner=default_user, name="Market")
     apple = await _line_in(test_client, default_user, "apple", shop=market)
     await _line_in(test_client, default_user, "pear", shop=market)
-    await _to_basket(test_client, apple, market, "none")
+    await _to_basket(test_client, apple, market)
 
     page = await test_client.get("/week-menu/grocery-list")
     export = await test_client.get("/week-menu/grocery-list/export")
@@ -340,7 +365,7 @@ async def test_changed_amount_takes_a_line_out_of_the_basket(
     """If the amount needed changes, what was bought no longer matches."""
     market = await Shop.create(owner=default_user, name="Market")
     apple = await _line_in(test_client, default_user, "apple", shop=market)
-    await _to_basket(test_client, apple, market, "none")
+    await _to_basket(test_client, apple, market)
 
     await test_client.post(
         "/week-menu/grocery-list/add",
@@ -349,14 +374,14 @@ async def test_changed_amount_takes_a_line_out_of_the_basket(
 
     assert await _status(default_user, apple) == GROCERY_STATUS_ACTIVE
 
-    await _to_basket(test_client, apple, market, "none")
+    await _to_basket(test_client, apple, market)
     await test_client.post(
         f"/week-menu/grocery-list/item/{apple.id}/st",
         data={"quantity": "5", "unit": "st"},
     )
     assert await _status(default_user, apple) == GROCERY_STATUS_ACTIVE
 
-    await _to_basket(test_client, apple, market, "none")
+    await _to_basket(test_client, apple, market)
     await test_client.post(
         f"/week-menu/grocery-list/item/{apple.id}/st",
         data={"quantity": "5", "unit": "st"},
@@ -401,16 +426,16 @@ async def _weekly_and_recipe_basket(
                 "shop_id": str(market.id),
             },
         )
-        await _to_basket(client, ingredient, market, "none", unit=unit)
+        await _to_basket(client, ingredient, market, unit=unit)
     return staple, dish_item, extra
 
 
 @pytest.mark.asyncio
-async def test_unpack_defaults_tick_weekly_staples_only(
+async def test_unpack_starts_with_nothing_ticked(
     test_client: AsyncTestClient,
     default_user: User,
 ) -> None:
-    """Weekly staples start ticked; recipe and hand-added items do not."""
+    """Weekly groceries are for this week too: nothing starts ticked."""
     market = await Shop.create(owner=default_user, name="Market")
     await _weekly_and_recipe_basket(test_client, default_user, market)
 
@@ -422,7 +447,7 @@ async def test_unpack_defaults_tick_weekly_staples_only(
         ]
 
     assert 'name="line_count" value="3"' in page.text
-    assert " checked" in row("milk")
+    assert " checked" not in row("milk")
     assert " checked" not in row("pasta")
     assert " checked" not in row("candle")
     assert 'value="2"' in page.text.split(">milk</label>", 1)[1].split("</div>", 1)[0]
@@ -484,8 +509,8 @@ async def test_unpack_only_removes_the_lines_it_listed(
     market = await Shop.create(owner=default_user, name="Market")
     apple = await _line_in(test_client, default_user, "apple", shop=market)
     pear = await _line_in(test_client, default_user, "pear", shop=market)
-    await _to_basket(test_client, apple, market, "none")
-    await _to_basket(test_client, pear, market, "none")
+    await _to_basket(test_client, apple, market)
+    await _to_basket(test_client, pear, market)
 
     await test_client.post(
         "/shopping/unpack",
@@ -512,7 +537,7 @@ async def test_unpack_ignores_bad_quantities_and_foreign_ingredients(
     """Ticked lines with no valid amount, or another user's ingredient, add nothing."""
     market = await Shop.create(owner=default_user, name="Market")
     apple = await _line_in(test_client, default_user, "apple", shop=market)
-    await _to_basket(test_client, apple, market, "none")
+    await _to_basket(test_client, apple, market)
     other = await User.create(username="other", email="o@example.com")
     theirs = await Ingredient.create(owner=other, name="secret")
 
@@ -544,3 +569,49 @@ async def test_unpack_page_when_the_basket_is_empty(
 
     assert "Your basket is empty." in page.text
     assert 'name="line_count"' not in page.text
+
+
+# --- Send queue ----------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_pages_with_server_numbers_reload_once_the_queue_is_sent(
+    test_client: AsyncTestClient,
+    default_user: User,
+) -> None:
+    """Picker and unpack wait for queued changes; the shop page shows them itself."""
+    market = await Shop.create(owner=default_user, name="Market")
+    apple = await _line_in(test_client, default_user, "apple", shop=market)
+    await _to_basket(test_client, apple, market)
+
+    picker = await test_client.get("/shopping")
+    unpack = await test_client.get("/shopping/unpack")
+
+    for page in (picker, unpack):
+        assert 'id="shopping-sync"' in page.text
+        assert "data-queue-reload" in page.text
+        assert "/static/js/shopping-queue.js?v=" in page.text
+    assert 'href="/shopping/unpack" class="btn btn-primary" data-queue-wait' in (
+        picker.text
+    )
+    assert 'class="inline-form" data-queue-wait' in unpack.text
+
+
+@pytest.mark.asyncio
+async def test_done_shopping_link_is_hidden_until_something_is_in_the_basket(
+    test_client: AsyncTestClient,
+    default_user: User,
+) -> None:
+    """The queue shows the link itself after the first 🛒, so it is always there."""
+    market = await Shop.create(owner=default_user, name="Market")
+    apple = await _line_in(test_client, default_user, "apple", shop=market)
+
+    empty = await test_client.get(f"/shopping/shop/{market.id}")
+    await _to_basket(test_client, apple, market)
+    full = await test_client.get(f"/shopping/shop/{market.id}")
+
+    assert 'data-basket-count="0" data-tpl="Done shopping ({count})" hidden' in (
+        empty.text
+    )
+    assert 'data-basket-count="1"' in full.text
+    assert "Done shopping (1)</a>" in full.text

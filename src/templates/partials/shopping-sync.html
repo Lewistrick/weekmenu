@@ -1,0 +1,10 @@
+{#
+  Send-queue status for the shopping pages, and the switch that turns the queue on.
+  Expects: owner_id. Pass reload_when_sent=true on pages whose numbers come from
+  the server (picker, unpack): they reload once changes still waiting at load are sent.
+#}
+<p id="shopping-sync" class="section-hint shopping-sync" role="status" aria-live="polite" hidden
+    data-owner="{{ owner_id }}"{% if reload_when_sent %} data-queue-reload{% endif %}
+    data-pending-tpl="{{ t('shopping.sync.pending', count='{count}') }}"
+    data-offline-tpl="{{ t('shopping.sync.offline', count='{count}') }}"
+    data-login-tpl="{{ t('shopping.sync.login', count='{count}') }}"></p>

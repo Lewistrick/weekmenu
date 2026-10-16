@@ -70,3 +70,11 @@
 .shopping-progress {
     margin: var(--space-3) 0;
 }
+
+.shopping-item-actions form {
+    margin: 0;
+}
+
+.shopping-sync {
+    margin: 0 0 var(--space-3);
+}

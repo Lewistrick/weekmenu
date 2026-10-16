@@ -1,4 +1,4 @@
 <div class="recipe-groceries-success">
     <span class="checkmark">✓</span>
-    <p>{{ t('message.recipe.ingredients_added') }}</p>
+    <p>{{ t('message.recipe.ingredients_added') }}{% if inventory_message %} {{ inventory_message }}{% endif %}</p>
 </div>

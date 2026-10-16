@@ -17,6 +17,7 @@
     </header>
 
     {% include "partials/shopping-progress.html" %}
+    {% include "partials/shopping-sync.html" %}
 
     {% if view.shelves %}
     <div class="shopping-shelves">
@@ -30,13 +31,13 @@
 
     <div class="toolbar">
         <a href="{{ base_path }}/shopping" class="btn btn-secondary">{{ t('shopping.all_shops') }}</a>
-        {% if basket_count %}
-        <a href="{{ base_path }}/shopping/unpack" class="btn btn-primary">{{ t('shopping.action.done', count=basket_count) }}</a>
-        {% endif %}
+        <a href="{{ base_path }}/shopping/unpack" class="btn btn-primary" data-queue-wait
+            data-basket-count="{{ basket_count }}" data-tpl="{{ t('shopping.action.done', count='{count}') }}"{% if not basket_count %} hidden{% endif %}>{{ t('shopping.action.done', count=basket_count) }}</a>
     </div>
 </div>
 {% endblock %}
 
 {% block scripts %}
 <script src="{{ base_path }}/static/{{ static_url('js/swipe-actions.js') }}"></script>
+<script src="{{ base_path }}/static/{{ static_url('js/shopping-queue.js') }}"></script>
 {% endblock %}

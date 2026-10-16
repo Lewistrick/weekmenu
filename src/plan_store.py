@@ -790,6 +790,26 @@ async def sync_inventory_reservations(
     return newly_reserved
 
 
+async def reserve_inventory_message(user_id: int, line_keys: set[str]) -> str | None:
+    """Reserve inventory for lines just added to the list and say what moved.
+
+    Every way of adding groceries (week menu, weekly groceries, a recipe) calls
+    this, so lines the inventory fully covers go to "already have" right away.
+
+    Returns:
+        A flash message when any line moved to the already-have list.
+    """
+    count = await sync_inventory_reservations(user_id, line_keys)
+    if not count:
+        return None
+    noun = (
+        t("message.week_menu.noun_grocery")
+        if count == 1
+        else t("message.week_menu.noun_groceries")
+    )
+    return t("message.week_menu.reserved_from_inventory", count=count, noun=noun)
+
+
 async def load_inventory_line_keys(user_id: int) -> set[str]:
     """Load grocery line keys whose amount is reserved from the inventory."""
     rows = await GroceryListItem.filter(

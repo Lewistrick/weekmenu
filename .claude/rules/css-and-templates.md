@@ -56,7 +56,20 @@ class, check whether one of these already covers the need:
   label, amount field, unit).
 - **Static files:** link JS (and any other static asset) as
   `{{ base_path }}/static/{{ static_url('js/x.js') }}` so it gets a
-  `?v=<mtime>` cache buster.
+  `?v=<mtime>` cache buster. This is required, not optional: `/static/` is
+  served with a one-year `immutable` cache, so an unversioned link would stay
+  stale (`tests/test_static_caching.py` checks every template). Third-party
+  scripts are vendored under `static/vendor/` (with their LICENSE), not loaded
+  from a CDN.
+- **Hiding:** use the `hidden` attribute; a global `[hidden]` rule in
+  `base.css` beats any class that sets `display`, so no per-class
+  `[hidden]` rules are needed.
+- **Shop-page actions** (bad reception): a `<form method="post"
+  data-queue="...">` on a page that includes `partials/shopping-sync.html` and
+  loads `js/shopping-queue.js` is updated in the page right away and sent in
+  the background, retried until it arrives. The endpoint must be idempotent
+  ("set this state", not "toggle") and answer the `X-Shopping-Queue` header
+  with a 204. Links/forms with `data-queue-wait` wait until the queue is sent.
 - **Category headings** over a run of list items: `.category-heading`. Build
   the runs with `group_by_category()` in `src/categories.py`; for grocery rows
   render them with `partials/grocery-item-sections.html` (falls back to a flat

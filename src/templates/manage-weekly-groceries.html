@@ -2,6 +2,9 @@
 
 {% block title %}{{ t('app.title.weekly_groceries') }}{% endblock %}
 
+{# Messages are shown below the header (scoped), not at the top. #}
+{% block global_flashes %}{% endblock %}
+
 {% block content %}
 <div class="content-page">
     <header class="page-header">

@@ -9,6 +9,11 @@ a {
     color: inherit;
 }
 
+/* The hidden attribute always wins, also over classes that set a display. */
+[hidden] {
+    display: none !important;
+}
+
 /* Reusable primitives (Phase 3): the surface-box and chip/pill shapes,
    defined once and shared by the feature classes listed here. */
 

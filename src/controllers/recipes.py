@@ -30,6 +30,7 @@ from src.models import (
 )
 from src.plan_store import (
     add_items_to_grocery_list,
+    reserve_inventory_message,
     load_grocery_list,
     load_start_day,
     load_week_menu,
@@ -41,6 +42,7 @@ from src.week_menu import (
     GroceryItem,
     assign_recipe_to_unpinned_day,
     find_grocery_line,
+    grocery_line_key,
     normalize_servings,
     scale_ingredient_quantity,
 )
@@ -483,9 +485,17 @@ class RecipeController(Controller):
         summary="Add recipe ingredients to grocery list",
     )
     async def add_recipe_to_groceries(
-        self, request: Request, recipe_id: int, servings: str | None = None
+        self,
+        request: Request,
+        recipe_id: int,
+        servings: str | None = None,
+        confirm: str | None = None,
     ) -> Template:
-        """Add scaled recipe ingredients to the grocery list."""
+        """Add scaled recipe ingredients to the grocery list.
+
+        When some are on the list already, ask first (``confirm=1`` adds them
+        anyway, merged). Lines the inventory fully covers go to "already have".
+        """
         user_id = await self._current_user_id(request)
         recipe = await Recipe.filter(
             self._visible_filter(user_id), id=recipe_id
@@ -521,7 +531,7 @@ class RecipeController(Controller):
             is not None
         ]
 
-        if already_existing:
+        if already_existing and confirm != "1":
             return Template(
                 template_name="partials/recipe-groceries-verify.html",
                 context={
@@ -533,12 +543,17 @@ class RecipeController(Controller):
             )
 
         await add_items_to_grocery_list(user_id, entries)
+        inventory_message = await reserve_inventory_message(
+            user_id,
+            {grocery_line_key(item["ingredient_id"], item["unit"]) for item in entries},
+        )
         return Template(
             template_name="partials/recipe-groceries-added.html",
             context={
                 "request": request,
                 "recipe_name": recipe.name,
                 "item_count": len(entries),
+                "inventory_message": inventory_message,
             },
         )
 

@@ -7,6 +7,7 @@ from typing import cast
 
 from litestar import Litestar, Request, Router, get
 from litestar.contrib.jinja import JinjaTemplateEngine
+from litestar.datastructures import CacheControlHeader
 from litestar.logging import LoggingConfig
 from litestar.middleware.session.client_side import CookieBackendConfig
 from litestar.openapi import OpenAPIConfig
@@ -224,8 +225,16 @@ logging_config = LoggingConfig(
     handlers={"default": {"class": "src.log_utils.InterceptHandler"}},
     formatters={"standard": {"format": "%(message)s"}},
 )
+# Every static link carries a ?v=<mtime> cache buster (static_url /
+# stylesheet_hrefs), so browsers may keep files for a year without asking again:
+# a page load on a bad connection then needs no round trips for CSS and JS.
+STATIC_CACHE_SECONDS = 365 * 24 * 60 * 60
 static_files_router = create_static_files_router(
-    path="/static", directories=["src/static"]
+    path="/static",
+    directories=["src/static"],
+    cache_control=CacheControlHeader(
+        max_age=STATIC_CACHE_SECONDS, public=True, immutable=True
+    ),
 )
 
 _app_route_handlers: list = [

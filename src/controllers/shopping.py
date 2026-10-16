@@ -8,8 +8,8 @@ from typing import TypedDict
 
 from litestar import Controller, Request, get, post
 from litestar.exceptions import NotFoundException
-from litestar.response import Redirect, Template
-from litestar.status_codes import HTTP_303_SEE_OTHER
+from litestar.response import Redirect, Response, Template
+from litestar.status_codes import HTTP_204_NO_CONTENT, HTTP_303_SEE_OTHER
 from loguru import logger
 
 from src.auth import get_current_user
@@ -19,7 +19,6 @@ from src.grocery_data import (
     load_current_grocery_items,
     load_grocery_split,
 )
-from src.grocery_origins import load_ingredient_origins
 from src.i18n.service import t
 from src.inventory import add_stock
 from src.plan_store import (
@@ -30,7 +29,6 @@ from src.plan_store import (
 )
 from src.shops import ShopInfo
 from src.url_path import path_with_base
-from src.user_settings import load_user_settings
 from src.week_menu import (
     GroceryItem,
     grocery_line_key,
@@ -39,6 +37,8 @@ from src.week_menu import (
 )
 
 NO_SHOP_REF = "none"
+# Sent by the shop page's send queue (js/shopping-queue.js).
+QUEUE_HEADER = "X-Shopping-Queue"
 
 
 class ShopItem(TypedDict):
@@ -178,7 +178,8 @@ class ShoppingController(Controller):
     @get(summary="Pick a shop to go shopping in")
     async def picker_page(self, request: Request) -> Template:
         """Show the shops with how much is left to buy in each."""
-        split = await self._split(await self._owner_id(request))
+        user_id = await self._owner_id(request)
+        split = await self._split(user_id)
         shops_by_id = {shop["id"]: shop for shop in split["shops"]}
         cards = [
             ShopCard(
@@ -199,6 +200,7 @@ class ShoppingController(Controller):
             context={
                 "request": request,
                 "cards": cards,
+                "owner_id": user_id,
                 "basket_count": len(split["in_basket_line_keys"]),
             },
         )
@@ -206,37 +208,37 @@ class ShoppingController(Controller):
     @get(path="/shop/{shop_ref:str}", summary="Walk through one shop")
     async def shop_page(self, request: Request, shop_ref: str) -> Template:
         """Show one shop's items by shelf, with a basket."""
-        split = await self._split(await self._owner_id(request))
+        user_id = await self._owner_id(request)
+        split = await self._split(user_id)
         return Template(
             template_name="shop-walk.html",
             context={
                 "request": request,
+                "owner_id": user_id,
                 "view": _shop_view(split, shop_ref),
                 "basket_count": len(split["in_basket_line_keys"]),
             },
         )
 
-    async def _shelf_response(
-        self, request: Request, user_id: int, shop_ref: str, shelf_id: str
-    ) -> Template | Redirect:
-        """Re-render one shelf, plus the progress bar (htmx), or go back (no JS)."""
-        if not request.headers.get("HX-Request"):
-            return Redirect(
-                path=path_with_base(f"/shopping/shop/{shop_ref}"),
-                status_code=HTTP_303_SEE_OTHER,
-            )
-        view = _shop_view(await self._split(user_id), shop_ref)
-        shelf = next((s for s in view["shelves"] if s["id"] == shelf_id), None)
-        # No such shelf any more (its last item moved away): the update then
-        # swaps the shelf's element for nothing.
-        return Template(
-            template_name="partials/shopping-shelf-update.html",
-            context={"request": request, "shelf": shelf, "view": view},
+    @staticmethod
+    def _action_response(request: Request, shop_ref: str) -> Response | Redirect:
+        """Answer a shop-page action.
+
+        The page's send queue (``js/shopping-queue.js``) already shows the change
+        and only needs to know it arrived, so it gets an empty 204; it never
+        waits for a re-rendered shelf, which is what made bad reception slow.
+        Without JavaScript the form posts normally and goes back to the shop.
+        """
+        if request.headers.get(QUEUE_HEADER):
+            return Response(content=b"", status_code=HTTP_204_NO_CONTENT)
+        return Redirect(
+            path=path_with_base(f"/shopping/shop/{shop_ref}"),
+            status_code=HTTP_303_SEE_OTHER,
         )
 
     @staticmethod
-    async def _form_line(request: Request) -> tuple[int, str, str, str]:
-        """Read ``ingredient_id``, ``unit``, ``shop_ref`` and ``shelf_id``."""
+    async def _form_line(request: Request) -> tuple[int, str, str]:
+        """Read ``ingredient_id``, ``unit`` and ``shop_ref``."""
         form_data = await request.form()
         try:
             ingredient_id = int(form_data.get("ingredient_id", 0))
@@ -244,70 +246,67 @@ class ShoppingController(Controller):
             raise NotFoundException() from error
         unit = str(form_data.get("unit", "")).strip()
         shop_ref = str(form_data.get("shop_ref", NO_SHOP_REF)).strip() or NO_SHOP_REF
-        shelf_id = str(form_data.get("shelf_id", "")).strip()
-        return ingredient_id, unit, shop_ref, shelf_id
+        return ingredient_id, unit, shop_ref
 
     @post(path="/basket", summary="Put a line in the basket, or take it out")
-    async def toggle_basket(self, request: Request) -> Template | Redirect:
-        """Toggle one grocery line in the basket; the inventory is never touched."""
+    async def toggle_basket(self, request: Request) -> Response | Redirect:
+        """Set one grocery line in or out of the basket; never touches the inventory.
+
+        ``in_basket`` is the wanted state (not a toggle), so a request the queue
+        sends twice after a dropped connection does no harm.
+        """
         user_id = await self._owner_id(request)
         form_data = await request.form()
-        ingredient_id, unit, shop_ref, shelf_id = await self._form_line(request)
+        ingredient_id, unit, shop_ref = await self._form_line(request)
         if str(form_data.get("in_basket", "")) == "1":
             await mark_in_basket_line(user_id, ingredient_id, unit)
         else:
             await unmark_in_basket_line(user_id, ingredient_id, unit)
-        return await self._shelf_response(request, user_id, shop_ref, shelf_id)
+        return self._action_response(request, shop_ref)
 
     @post(path="/to-check", summary="Move a line to the to-check list")
-    async def move_to_check(self, request: Request) -> Template | Redirect:
+    async def move_to_check(self, request: Request) -> Response | Redirect:
         """Can't find it? Send the line to the to-check list."""
         user_id = await self._owner_id(request)
-        ingredient_id, unit, shop_ref, shelf_id = await self._form_line(request)
+        ingredient_id, unit, shop_ref = await self._form_line(request)
         await mark_to_check_line(user_id, ingredient_id, unit)
-        return await self._shelf_response(request, user_id, shop_ref, shelf_id)
+        return self._action_response(request, shop_ref)
 
     async def _unpack_lines(self, user_id: int) -> list[UnpackLine]:
-        """The lines in the basket, with unpack defaults from where they came from."""
+        """The lines in the basket, all unticked.
+
+        Recipe ingredients and weekly groceries are both bought to be used this
+        week, so nothing goes into the inventory unless the user ticks it.
+        """
         split = await self._split(user_id)
         in_basket = split["in_basket_line_keys"]
-        if not in_basket:
-            return []
-        origins = await load_ingredient_origins(
-            user_id, (await load_user_settings(user_id))["servings"]
-        )
         entries: list[GroceryItem] = [
             *split["unassigned_items"],
             *(entry for group in split["grocery_groups"] for entry in group["entries"]),
         ]
-        lines = []
-        for entry in entries:
-            if grocery_line_key(entry["ingredient_id"], entry["unit"]) not in in_basket:
-                continue
-            origin = origins.get(entry["ingredient_id"])
-            # Staples start ticked; anything that is also in a recipe does not.
-            weekly_only = bool(
-                origin and origin["from_weekly"] and not origin["recipe_names"]
+        lines = [
+            UnpackLine(
+                ingredient_id=entry["ingredient_id"],
+                name=entry["name"],
+                unit=entry["unit"],
+                quantity=entry["quantity"],
+                include=False,
             )
-            lines.append(
-                UnpackLine(
-                    ingredient_id=entry["ingredient_id"],
-                    name=entry["name"],
-                    unit=entry["unit"],
-                    quantity=entry["quantity"],
-                    include=weekly_only,
-                )
-            )
+            for entry in entries
+            if grocery_line_key(entry["ingredient_id"], entry["unit"]) in in_basket
+        ]
         return sorted(lines, key=lambda line: line["name"].lower())
 
     @get(path="/unpack", summary="Unpack what you bought")
     async def unpack_page(self, request: Request) -> Template:
         """List the basket so the user can pick what goes into the inventory."""
+        user_id = await self._owner_id(request)
         return Template(
             template_name="shopping-unpack.html",
             context={
                 "request": request,
-                "lines": await self._unpack_lines(await self._owner_id(request)),
+                "owner_id": user_id,
+                "lines": await self._unpack_lines(user_id),
             },
         )
 

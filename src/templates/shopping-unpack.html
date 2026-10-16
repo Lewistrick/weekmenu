@@ -8,10 +8,11 @@
         <h1 class="page-title-main">{{ t('app.title.shop_unpack') }}</h1>
         <p class="page-lead">{{ t('shopping.unpack.lead') }}</p>
     </header>
+    {% with reload_when_sent=true %}{% include "partials/shopping-sync.html" %}{% endwith %}
 
     {% if lines %}
     <p class="section-hint">{{ t('shopping.unpack.hint') }}</p>
-    <form method="post" action="{{ base_path }}/shopping/unpack" class="inline-form">
+    <form method="post" action="{{ base_path }}/shopping/unpack" class="inline-form" data-queue-wait>
         <input type="hidden" name="line_count" value="{{ lines | length }}" />
         <ul class="editable-list">
             {% for line in lines %}
@@ -41,4 +42,8 @@
     </section>
     {% endif %}
 </div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ base_path }}/static/{{ static_url('js/shopping-queue.js') }}"></script>
 {% endblock %}

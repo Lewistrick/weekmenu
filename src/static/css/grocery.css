@@ -24,11 +24,6 @@
     margin: 0;
 }
 
-.grocery-generate-choices[hidden],
-.grocery-generate-trigger[hidden] {
-    display: none !important;
-}
-
 .grocery-generate-choices {
     display: flex;
     align-items: center;

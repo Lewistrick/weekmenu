@@ -132,6 +132,8 @@ async def test_add_inventory_item_allows_zero_and_merges_duplicates(
         "/inventory", data={"ingredient": "rice", "quantity": "0", "unit": "g"}
     )
     assert "Added to inventory." in first.text
+    # Shown once, below the header; not again at the top of the page.
+    assert first.text.count("Added to inventory.") == 1
 
     second = await test_client.post(
         "/inventory", data={"ingredient": "rice", "quantity": "250", "unit": "g"}
@@ -533,6 +535,77 @@ async def test_adding_weekly_groceries_reserves_covered_items(
     assert await _stock_of(eggs_stock) == 4
     assert "Added 2 weekly groceries" in response.text
     assert "Moved 1 grocery to" in response.text
+
+
+async def _recipe_with(
+    user: User, lines: list[tuple[Ingredient, float, str]]
+) -> Recipe:
+    """Create a 2-serving recipe with the given lines (not planned)."""
+    recipe = await Recipe.create(
+        name="Recipe view dish",
+        description="inventory test",
+        prep_time_minutes=5,
+        cook_time_minutes=10,
+        servings=2,
+        owner=user,
+        enabled=True,
+    )
+    for ingredient, quantity, abbrev in lines:
+        await RecipeIngredient.create(
+            recipe=recipe,
+            ingredient=ingredient,
+            quantity=quantity,
+            unit=await _unit(user, abbrev),
+        )
+    return recipe
+
+
+@pytest.mark.asyncio
+async def test_adding_recipe_from_recipe_view_reserves_covered_items(
+    test_client: AsyncTestClient,
+    default_user: User,
+) -> None:
+    """'Add to groceries' on a recipe also checks the inventory first."""
+    pasta, stock = await _stock(default_user, "pasta", 800)
+    onion = await Ingredient.create(owner=default_user, name="onion")
+    recipe = await _recipe_with(default_user, [(pasta, 500, "g"), (onion, 2, "g")])
+
+    response = await test_client.post(
+        f"/recipes/{recipe.id}/add-to-groceries?servings=2"
+    )
+
+    assert "Ingredients added to grocery list" in response.text
+    assert "Moved 1 grocery to" in response.text
+    assert (await _line(default_user, pasta)).status == GROCERY_STATUS_ALREADY_HAVE
+    assert (await _line(default_user, onion)).status == GROCERY_STATUS_ACTIVE
+    assert await _stock_of(stock) == 300
+
+
+@pytest.mark.asyncio
+async def test_confirming_recipe_overlap_adds_and_reserves(
+    test_client: AsyncTestClient,
+    default_user: User,
+) -> None:
+    """With lines already on the list, ✓ (confirm=1) really adds them."""
+    pasta, stock = await _stock(default_user, "pasta", 200)
+    recipe = await _recipe_with(default_user, [(pasta, 100, "g")])
+    url = f"/recipes/{recipe.id}/add-to-groceries?servings=2"
+    await test_client.post(url)
+    assert (await _line(default_user, pasta)).status == GROCERY_STATUS_ALREADY_HAVE
+    assert await _stock_of(stock) == 100
+
+    ask = await test_client.post(url)
+    assert "already" in ask.text
+    assert (await _line(default_user, pasta)).quantity == 100
+
+    confirmed = await test_client.post(f"{url}&confirm=1")
+
+    assert "Ingredients added to grocery list" in confirmed.text
+    line = await _line(default_user, pasta)
+    assert line.quantity == 200
+    # The reserved 100 counts as available: 200 in all, so still covered.
+    assert line.status == GROCERY_STATUS_ALREADY_HAVE
+    assert await _stock_of(stock) == 0
 
 
 @pytest.mark.asyncio

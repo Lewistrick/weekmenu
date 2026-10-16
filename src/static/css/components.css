@@ -1077,11 +1077,6 @@ details.form-panel > :not(summary) {
     justify-content: flex-end;
 }
 
-.inline-confirm[hidden],
-.inline-confirm-trigger[hidden] {
-    display: none !important;
-}
-
 .inline-confirm {
     display: flex;
     align-items: center;
