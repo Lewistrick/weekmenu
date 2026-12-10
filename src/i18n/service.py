@@ -112,6 +112,27 @@ async def seed_dutch_texts() -> None:
     clear_translation_cache()
 
 
+async def load_i18n_context_for_user(user_id: int | None) -> None:
+    """Load translation catalogs for a known user id (or anonymous)."""
+    # Deferred: user_settings → plan_store → i18n.service.
+    from src.user_settings import load_user_settings
+
+    if user_id is None:
+        language_code = DEFAULT_LANGUAGE_CODE
+    else:
+        settings = await load_user_settings(user_id)
+        language_code = language_code_from_option(settings["language"])
+
+    catalog = await load_catalog(language_code)
+    fallback = (
+        catalog
+        if language_code == DEFAULT_LANGUAGE_CODE
+        else await load_catalog(DEFAULT_LANGUAGE_CODE)
+    )
+    _current_catalog.set(catalog)
+    _fallback_catalog.set(fallback)
+
+
 async def load_i18n_context(request: Request) -> None:
     """Load translation catalogs for the current request.
 
@@ -121,24 +142,8 @@ async def load_i18n_context(request: Request) -> None:
     Args:
         request: The incoming HTTP request.
     """
-    # Deferred: user_settings → plan_store → i18n.service.
-    from src.user_settings import load_user_settings
-
     user = await get_current_user(request)
-    if user is None:
-        language_code = DEFAULT_LANGUAGE_CODE
-    else:
-        settings = await load_user_settings(user.id)
-        language_code = language_code_from_option(settings["language"])
-
-    catalog = await load_catalog(language_code)
-    if language_code == DEFAULT_LANGUAGE_CODE:
-        fallback = catalog
-    else:
-        fallback = await load_catalog(DEFAULT_LANGUAGE_CODE)
-
-    _current_catalog.set(catalog)
-    _fallback_catalog.set(fallback)
+    await load_i18n_context_for_user(user.id if user is not None else None)
 
 
 def t(key: str, **kwargs: object) -> str:

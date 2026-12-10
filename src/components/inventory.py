@@ -1,5 +1,6 @@
 """Citry component for the inventory management page."""
 
+import asyncio
 from dataclasses import dataclass
 
 from citry import Component
@@ -14,7 +15,7 @@ from src.categories import (
     load_ingredient_category_ids,
 )
 from src.citry_app import citry
-from src.i18n.service import load_i18n_context, t
+from src.i18n.service import load_i18n_context_for_user, t
 from src.inventory import (
     INVENTORY_SORT_CATEGORY,
     INVENTORY_SORT_EMPTY_FIRST,
@@ -125,18 +126,23 @@ async def build_inventory_page(
 ) -> "InventoryPage":
     """Load a user's inventory and prepare the Citry page component."""
     active_sort = normalize_inventory_sort(sort)
-    items = await load_inventory(owner_id, active_sort)
-    units = tuple(
-        unit.abbrev for unit in await Unit.filter(owner_id=owner_id).order_by("abbrev")
+    items, unit_rows = await asyncio.gather(
+        load_inventory(owner_id, active_sort),
+        Unit.filter(owner_id=owner_id).order_by("abbrev"),
     )
+    units = tuple(unit.abbrev for unit in unit_rows)
     rows = {item["id"]: _row_view(item, units) for item in items}
 
     sections: list[InventorySectionView] = []
     if active_sort == INVENTORY_SORT_CATEGORY:
+        ingredient_category_ids, categories = await asyncio.gather(
+            load_ingredient_category_ids(owner_id),
+            load_categories(owner_id),
+        )
         category_sections = group_by_category(
             items,
-            await load_ingredient_category_ids(owner_id),
-            await load_categories(owner_id),
+            ingredient_category_ids,
+            categories,
             uncategorised_label=t("categories.uncategorised"),
             always=True,
         )
@@ -149,10 +155,14 @@ async def build_inventory_page(
             for section in category_sections
         ]
     elif active_sort == INVENTORY_SORT_EMPTY_FIRST:
+        ingredient_category_ids, categories = await asyncio.gather(
+            load_ingredient_category_ids(owner_id),
+            load_categories(owner_id),
+        )
         stock_sections = group_by_stock(
             items,
-            await load_ingredient_category_ids(owner_id),
-            await load_categories(owner_id),
+            ingredient_category_ids,
+            categories,
             empty_label=t("inventory.group.empty"),
             in_stock_label=t("inventory.group.in_stock"),
         )
@@ -207,7 +217,7 @@ async def _event_owner_id(request: EventRequest) -> int:
     user = await get_current_user(http_request)
     if user is None:
         raise EventError("Authentication required.", status=401)
-    await load_i18n_context(http_request)
+    await load_i18n_context_for_user(user.id)
     return user.id
 
 
