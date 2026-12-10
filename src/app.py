@@ -54,7 +54,11 @@ SESSION_SECRET = os.environ.get(
     "SESSION_SECRET",
     "weekmenu-session-secret-key-32b!",
 ).encode()
-session_config = CookieBackendConfig(secret=SESSION_SECRET)
+session_config = CookieBackendConfig(
+    secret=SESSION_SECRET,
+    key=os.environ.get("SESSION_COOKIE_KEY", "session"),
+    path=os.environ.get("SESSION_COOKIE_PATH", "/"),
+)
 FAVICON_PATH = Path("src/static/favicon.svg")
 PUBLIC_PATH_PREFIXES = ("/login", "/register", "/static", "/schema", "/favicon.ico")
 PASSWORD_CHANGE_ALLOWLIST = (
