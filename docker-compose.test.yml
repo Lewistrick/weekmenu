@@ -1,0 +1,38 @@
+# Extra Compose config for a second (test) deployment.
+#
+# Enable it from the test project's .env:
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.test.yml
+#
+# Production does not load this file. The db-sync service only reads from the
+# production database and populates an absent/empty test database. It skips the
+# sync when the test database already has data, unless FORCE_SYNC=1 is set.
+
+services:
+  app:
+    depends_on:
+      db-sync:
+        condition: service_completed_successfully
+
+  db-sync:
+    image: postgres:16-alpine
+    env_file:
+      - .env
+    environment:
+      TARGET_HOST: postgres
+      TARGET_PORT: "5432"
+      FORCE_SYNC: ${FORCE_SYNC:-0}
+    volumes:
+      - ./scripts/db_sync.sh:/db_sync.sh:ro
+    entrypoint: ["/bin/sh", "/db_sync.sh"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - default
+      - prod
+    restart: "no"
+
+networks:
+  prod:
+    external: true
+    name: ${PROD_NETWORK:-weekmenu_default}

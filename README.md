@@ -47,6 +47,33 @@ The Compose stack runs the app and PostgreSQL only. The app listens on `127.0.0.
 
 When this host uses the shared Docker network `host-edge` for a front-door proxy, Compose expects that network to already exist (start the proxy stack first, or `docker network create host-edge`).
 
+### Second/test deployment
+
+A second copy can run under another base path on the same host. Keep all deployment-specific values in the test project's `.env` (it is not tracked) and point `COMPOSE_FILE` at the extra test compose file:
+
+```dotenv
+APP_BASE_PATH=/weekmenu-test
+APP_PORT=8001
+EDGE_ALIAS=weekmenu-test
+SESSION_COOKIE_KEY=session_weekmenu_test
+SESSION_COOKIE_PATH=/weekmenu-test
+POSTGRES_PORT=5433
+POSTGRES_DB=weekmenu-test
+DATABASE_URL=postgres://weekmenu:...@postgres:5432/weekmenu-test
+COMPOSE_FILE=docker-compose.yml:docker-compose.test.yml
+PROD_DB_HOST=weekmenu-postgres-1
+PROD_DB_NAME=weekmenu
+PROD_NETWORK=weekmenu_default
+```
+
+`docker-compose.test.yml` adds a `db-sync` service that runs before the app. It reads the production database and fills the test database only when it is empty. Production is never written to. For a one-off refresh:
+
+```bash
+FORCE_SYNC=1 docker compose up -d --force-recreate db-sync app
+```
+
+The test deployment must use different `APP_PORT`, `POSTGRES_PORT`, `EDGE_ALIAS`, and session cookie values so it cannot collide with production.
+
 Keep SQLite backups under `data/backups/` before migrating. Compose stores Postgres data in the `pg-data` volume.
 
 ## For developers
