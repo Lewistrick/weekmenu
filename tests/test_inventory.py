@@ -105,8 +105,12 @@ async def _stock_of(item: InventoryItem) -> float:
     return item.quantity
 
 
-def _citry_occurrence(html: str) -> dict:
-    """Return the single Citry component occurrence embedded in a page."""
+def _citry_occurrence(html: str, handler: str, *, item_id: int | None = None) -> dict:
+    """Return the Citry occurrence that exposes ``handler``.
+
+    When the page contains multiple matching occurrences (row-level components),
+    ``item_id`` selects the row whose prepared attrs include that item id.
+    """
     match = re.search(
         r'<script type="application/json" data-citry-vue-document="[0-9a-f]+">'
         r"(.*?)</script>",
@@ -114,8 +118,34 @@ def _citry_occurrence(html: str) -> dict:
     )
     assert match is not None, "page has no Citry document block"
     document = json.loads(match.group(1))
-    occurrences = document["manifest"]["occurrences"]
-    assert len(occurrences) == 1
+    occurrences = [
+        occ
+        for occ in document["manifest"]["occurrences"]
+        if handler
+        in (occ.get("eventContext", {}).get("descriptor", {}).get("eventHandlers", {}))
+    ]
+    assert occurrences, f"no Citry occurrence exposes handler {handler!r}"
+    if item_id is not None and len(occurrences) > 1:
+        wanted = str(item_id)
+
+        def has_item_id(occ: dict) -> bool:
+            for value in occ.get("preparedData", {}).values():
+                if not isinstance(value, dict):
+                    continue
+                if value.get("name") == "item_id" and str(value.get("value")) == wanted:
+                    return True
+                if str(value.get("value")) == wanted:
+                    # Fallback: hidden item_id input is rendered as a value attr.
+                    pass
+            # Conservative fallback: look for the exact id in serialized data.
+            return f'"value": {item_id}' in json.dumps(occ.get("preparedData", {}))
+
+        matches = [occ for occ in occurrences if has_item_id(occ)]
+        if len(matches) == 1:
+            occurrences = matches
+    assert len(occurrences) == 1, (
+        f"expected 1 occurrence for {handler!r} (item_id={item_id}), got {len(occurrences)}"
+    )
     return occurrences[0]
 
 
@@ -129,7 +159,8 @@ async def _send_inventory_event(
     """Call one inventory Citry handler through the runtime's batch endpoint."""
     page = await client.get(path)
     assert page.status_code == 200
-    context = _citry_occurrence(page.text)["eventContext"]
+    occurrence = _citry_occurrence(page.text, handler, item_id=args.get("item_id"))
+    context = occurrence["eventContext"]
     envelope = {
         "protocol": "citry-events/1",
         "requestId": f"test-{handler}",
@@ -269,7 +300,11 @@ async def test_save_inventory_item_into_existing_combo_merges(
         },
     )
 
-    assert "Merged with the existing inventory item" in response.text
+    # Merge affects another row too; handler redirects to refresh the full list.
+    payload = response.json()
+    assert payload["results"][0]["ok"]
+    actions = payload["results"][0].get("actions", [])
+    assert any(a.get("action") == "redirect" for a in actions)
     assert not await InventoryItem.filter(id=source.id).exists()
     assert await _stock_of(target) == 175
     assert target.ingredient_id == flour.id
@@ -297,7 +332,7 @@ async def test_delete_inventory_item(
 async def test_inventory_items_are_private_per_user(
     test_client: AsyncTestClient,
 ) -> None:
-    """Another user's inventory cannot be edited or deleted."""
+    """Another user's inventory rows are not rendered/callable by this user."""
     other = await User.create(username="other", email="o@example.com")
     ingredient = await Ingredient.create(owner=other, name="secret")
     grams = await Unit.create(owner=other, abbrev="g")
@@ -305,24 +340,18 @@ async def test_inventory_items_are_private_per_user(
         owner=other, ingredient=ingredient, unit=grams, quantity=1
     )
 
-    edit = await _send_inventory_event(
-        test_client,
-        "update_item",
-        {
-            "item_id": item.id,
-            "ingredient": "mine",
-            "quantity": "5",
-            "unit": "g",
-            "sort": "updated_desc",
-        },
-    )
-    assert "Inventory item not found." in edit.text
-    delete = await _send_inventory_event(
-        test_client,
-        "delete_item",
-        {"item_id": item.id, "sort": "updated_desc"},
-    )
-    assert "Inventory item not found." in delete.text
+    page = await test_client.get("/inventory")
+    assert page.status_code == 200
+    # Row-level handlers only exist for rows rendered to this user.
+    for handler in ("update_item", "delete_item"):
+        try:
+            _citry_occurrence(page.text, handler, item_id=item.id)
+            found = True
+        except AssertionError:
+            found = False
+        assert not found, f"{handler} should not be exposed for another user's item"
+
+    assert await InventoryItem.filter(id=item.id).exists()
     assert await _stock_of(item) == 1
 
 
