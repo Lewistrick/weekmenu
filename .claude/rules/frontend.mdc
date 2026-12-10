@@ -2,7 +2,22 @@
 alwaysApply: true
 ---
 
-The frontend is in htmx. Styling is done in CSS. Find the style sheet in src/static/style.css.
+The frontend is transitioning from htmx to Citry. Most pages still use htmx; they are
+migrated one at a time, while leaving the rest on the htmx patterns. Litestar stays the host:
+Citry is mounted as an ASGI app at `/_citry` and only owns the migrated page's
+component and event routes.
+
+- **htmx pages (not yet migrated):** keep `hx-*` attributes, controller endpoints, and
+  the shared partials. Do not convert a page to Citry unless that page is the task.
+- **Citry pages (e.g. inventory, `src/components/inventory.py`):** put the component and
+  its event handlers in `src/components/`, keep service/domain logic in the existing
+  `src/*` modules, and have handlers call those functions. The component renders a
+  fragment that a thin controller embeds in the normal Jinja page shell.
+- Do not mix `hx-*` attributes into a migrated page, and do not put Citry `@c-*` /
+  `c-*` attributes into htmx partials.
+- The page shell (navbar, `base.html`, global scripts) stays Jinja.
+
+Styling is done in CSS. Find the style sheet in src/static/style.css.
 
 Page templates are stored in src/templates. This has a subfolder partials that stores templates for parts of the page (e.g. forms).
 
@@ -18,3 +33,4 @@ Navigation can be done from the home page and the navbar. the navigation options
 
 ### Success/warning messages
 - For success/feedback after an HTMX edit, reuse the existing flash-messages system (pass a messages list from the controller and {% include "partials/flash-messages.html" %} with a message_scope) and never hand-render a translation key as literal display text.
+- For a migrated Citry page, pass the success/warning messages into the component's kwargs and render them inside the component fragment (see `.flash-banner` in `src/components/inventory.py`); do not also include the Jinja flash partials, or the message appears twice. The text still comes from the DB-backed `t()` translations.

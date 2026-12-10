@@ -4,3 +4,5 @@ alwaysApply: true
 
 - When editing or creating a page, don't add the plaintext, but make a change in the i18n database table
 - Never write a `t('...')` call for a key you haven't added to both `catalog_en.py` and `catalog_nl.py` first
+- Migrated Citry pages keep using the DB-backed `t()` translations: the component's `template_data()` calls `t()` and the template reads those values. Do not switch a page to Citry Fluent catalogs just because it uses Citry.
+- Citry does not interpolate `{{ }}` inside HTML attributes. Use `c-title`, `c-aria-label`, `c-placeholder`, `c-value`, etc. for translated attribute values; `{{ }}` only works in text content.

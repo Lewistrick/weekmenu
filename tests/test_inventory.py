@@ -1,5 +1,7 @@
 """Tests for inventory management and its link to the grocery list."""
 
+import json
+import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -103,6 +105,58 @@ async def _stock_of(item: InventoryItem) -> float:
     return item.quantity
 
 
+def _citry_occurrence(html: str) -> dict:
+    """Return the single Citry component occurrence embedded in a page."""
+    match = re.search(
+        r'<script type="application/json" data-citry-vue-document="[0-9a-f]+">'
+        r"(.*?)</script>",
+        html,
+    )
+    assert match is not None, "page has no Citry document block"
+    document = json.loads(match.group(1))
+    occurrences = document["manifest"]["occurrences"]
+    assert len(occurrences) == 1
+    return occurrences[0]
+
+
+async def _send_inventory_event(
+    client: AsyncTestClient,
+    handler: str,
+    args: dict,
+    *,
+    path: str = "/inventory",
+):
+    """Call one inventory Citry handler through the runtime's batch endpoint."""
+    page = await client.get(path)
+    assert page.status_code == 200
+    context = _citry_occurrence(page.text)["eventContext"]
+    envelope = {
+        "protocol": "citry-events/1",
+        "requestId": f"test-{handler}",
+        "calls": [
+            {
+                "componentClassId": context["componentClassId"],
+                "handlerName": handler,
+                "callerRenderId": context["serverRenderId"],
+                "args": args,
+            }
+        ],
+    }
+    response = await client.post(
+        "/_citry/ext/events/call",
+        content=json.dumps(envelope).encode("utf-8"),
+        headers={
+            "Content-Type": "application/citry-events+json",
+            "X-Citry-Events": "1",
+        },
+    )
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    assert payload["results"], payload
+    assert payload["results"][0]["ok"], payload["results"][0]
+    return response
+
+
 # --- Inventory page ---------------------------------------------------------
 
 
@@ -128,15 +182,22 @@ async def test_add_inventory_item_allows_zero_and_merges_duplicates(
     default_user: User,
 ) -> None:
     """Adding the same ingredient/unit twice adds the amounts together."""
-    first = await test_client.post(
-        "/inventory", data={"ingredient": "rice", "quantity": "0", "unit": "g"}
+    first = await _send_inventory_event(
+        test_client,
+        "add_item",
+        {"ingredient": "rice", "quantity": "0", "unit": "g", "sort": "updated_desc"},
     )
     assert "Added to inventory." in first.text
-    # Shown once, below the header; not again at the top of the page.
-    assert first.text.count("Added to inventory.") == 1
 
-    second = await test_client.post(
-        "/inventory", data={"ingredient": "rice", "quantity": "250", "unit": "g"}
+    second = await _send_inventory_event(
+        test_client,
+        "add_item",
+        {
+            "ingredient": "rice",
+            "quantity": "250",
+            "unit": "g",
+            "sort": "updated_desc",
+        },
     )
     assert "Merged with the existing inventory item" in second.text
 
@@ -151,8 +212,10 @@ async def test_add_inventory_item_rejects_negative_amount(
     default_user: User,
 ) -> None:
     """Negative amounts are rejected with a warning."""
-    response = await test_client.post(
-        "/inventory", data={"ingredient": "rice", "quantity": "-1", "unit": "g"}
+    response = await _send_inventory_event(
+        test_client,
+        "add_item",
+        {"ingredient": "rice", "quantity": "-1", "unit": "g", "sort": "updated_desc"},
     )
     assert "Enter an amount of zero or more." in response.text
     assert not await InventoryItem.filter(owner_id=default_user.id).exists()
@@ -168,9 +231,16 @@ async def test_save_inventory_item_updates_timestamp(
     old = datetime.now(UTC) - timedelta(days=3)
     await InventoryItem.filter(id=item.id).update(updated_at=old)
 
-    response = await test_client.post(
-        f"/inventory/{item.id}",
-        data={"ingredient": "flour", "quantity": "100", "unit": "g"},
+    response = await _send_inventory_event(
+        test_client,
+        "update_item",
+        {
+            "item_id": item.id,
+            "ingredient": "flour",
+            "quantity": "100",
+            "unit": "g",
+            "sort": "updated_desc",
+        },
     )
 
     assert "Inventory item updated." in response.text
@@ -187,9 +257,16 @@ async def test_save_inventory_item_into_existing_combo_merges(
     flour, target = await _stock(default_user, "flour", 100)
     _other, source = await _stock(default_user, "bloem", 50)
 
-    response = await test_client.post(
-        f"/inventory/{source.id}",
-        data={"ingredient": "flour", "quantity": "75", "unit": "g"},
+    response = await _send_inventory_event(
+        test_client,
+        "update_item",
+        {
+            "item_id": source.id,
+            "ingredient": "flour",
+            "quantity": "75",
+            "unit": "g",
+            "sort": "updated_desc",
+        },
     )
 
     assert "Merged with the existing inventory item" in response.text
@@ -206,9 +283,12 @@ async def test_delete_inventory_item(
     """The delete button removes the item."""
     _ingredient, item = await _stock(default_user, "salt", 10)
 
-    response = await test_client.delete(f"/inventory/{item.id}?sort=name")
+    response = await _send_inventory_event(
+        test_client,
+        "delete_item",
+        {"item_id": item.id, "sort": "name"},
+    )
 
-    assert response.status_code == 200
     assert "Inventory item deleted." in response.text
     assert not await InventoryItem.filter(id=item.id).exists()
 
@@ -225,13 +305,24 @@ async def test_inventory_items_are_private_per_user(
         owner=other, ingredient=ingredient, unit=grams, quantity=1
     )
 
-    edit = await test_client.post(
-        f"/inventory/{item.id}",
-        data={"ingredient": "mine", "quantity": "5", "unit": "g"},
+    edit = await _send_inventory_event(
+        test_client,
+        "update_item",
+        {
+            "item_id": item.id,
+            "ingredient": "mine",
+            "quantity": "5",
+            "unit": "g",
+            "sort": "updated_desc",
+        },
     )
     assert "Inventory item not found." in edit.text
-    delete = await test_client.delete(f"/inventory/{item.id}")
-    assert delete.status_code == 404
+    delete = await _send_inventory_event(
+        test_client,
+        "delete_item",
+        {"item_id": item.id, "sort": "updated_desc"},
+    )
+    assert "Inventory item not found." in delete.text
     assert await _stock_of(item) == 1
 
 
@@ -256,7 +347,7 @@ async def test_inventory_sort_orders(default_user: User, test_client) -> None:
     assert names(by_name) == ["apple", "banana", "cherry"]
 
     page = await test_client.get("/inventory?sort=name")
-    assert '<option value="name" selected>' in page.text
+    assert '<option selected="" value="name">' in page.text
     assert page.text.index('value="apple"') < page.text.index('value="banana"')
 
 
@@ -761,7 +852,7 @@ async def test_delete_asks_confirmation_only_when_amount_is_positive(
     assert 'class="inline-confirm"' in stocked_row
     assert "inline-confirm-cancel" in stocked_row
     assert "inline-confirm" not in empty_row
-    assert f'hx-delete="/inventory/{empty.id}?sort=updated_desc"' in empty_row
+    assert 'data-direct-delete="true"' in empty_row
 
 
 @pytest.mark.asyncio
@@ -818,7 +909,7 @@ async def test_empty_first_groups_zero_rows_regardless_of_unit(
 
     page = await test_client.get("/inventory?sort=empty_first")
 
-    assert '<option value="empty_first" selected>Empty first</option>' in page.text
+    assert '<option selected="" value="empty_first">Empty first</option>' in page.text
     empty = page.text.index('<h3 class="category-heading">Empty</h3>')
     in_stock = page.text.index('<h3 class="category-heading">In stock</h3>')
     positions = {

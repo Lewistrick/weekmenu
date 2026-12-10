@@ -5,7 +5,7 @@ import re
 from pathlib import Path
 from typing import cast
 
-from litestar import Litestar, Request, Router, get
+from litestar import Litestar, Request, Router, asgi, get
 from litestar.contrib.jinja import JinjaTemplateEngine
 from litestar.datastructures import CacheControlHeader
 from litestar.logging import LoggingConfig
@@ -24,6 +24,7 @@ from src.auth import (
     load_request_user,
     template_current_user,
 )
+from src.citry_app import citry, create_citry_asgi_app
 from src.controllers.admin import AdminController
 from src.controllers.auth import AuthController
 from src.controllers.categories import CategoryController
@@ -236,6 +237,12 @@ static_files_router = create_static_files_router(
         max_age=STATIC_CACHE_SECONDS, public=True, immutable=True
     ),
 )
+citry_route_handler = asgi(
+    path="/_citry",
+    is_mount=True,
+    copy_scope=True,
+    name="citry",
+)(create_citry_asgi_app())
 
 _app_route_handlers: list = [
     index,
@@ -255,6 +262,7 @@ _app_route_handlers: list = [
     ShoppingController,
     AdminController,
     ElementController,
+    citry_route_handler,
     static_files_router,
 ]
 
@@ -265,6 +273,9 @@ if _configured_base:
     ]
 else:
     _route_handlers = _app_route_handlers
+
+# Components register on import; initialize before the app starts serving.
+citry.initialize()
 
 app = Litestar(
     route_handlers=_route_handlers,

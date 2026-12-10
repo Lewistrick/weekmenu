@@ -6,6 +6,14 @@ The backend is in Litestar, a modern Python API library.
 
 This library uses controllers to group pages and functionality around database classes. They can be found in src/controllers.
 
+### Citry pages
+The inventory page is being migrated from htmx to Citry (a Python component/event framework). Litestar stays the host:
+- The shared Citry instance lives in `src/citry_app.py`; component modules live in `src/components/`.
+- `src/app.py` mounts `create_citry_asgi_app()` at `/_citry` with `asgi(path="/_citry", is_mount=True, copy_scope=True)` and calls `citry.initialize()` before the app is built. Do not change the mount wiring without testing a real event round trip.
+- A migrated page keeps a normal Litestar controller that exposes only the `GET`: it builds the component, calls `serialize_inventory_page`/`serialize_result(deps_strategy="document", deps_position="separate")`, and passes the fragment HTML plus its head CSS and body JS tags to the Jinja shell template.
+- Put all mutations in the component's `Events` handlers. They authenticate through the event's ASGI scope (`EventRequest.native` → `litestar.Request`) and call the existing `src/*` service functions; do not move domain logic into components.
+- Event `data` args use typed dataclasses; prefer form/hidden fields over Citry `State` so the browser and server bind the same values.
+
 ### Python style for this project
 - Target modern Python (3.14+). Do **not** add legacy compatibility shims such as `from __future__ import annotations` or `typing.TYPE_CHECKING` blocks used only to hide imports from older runtimes.
 - Prefer ordinary top-level imports. Put all imports together at the top of the file (stdlib, third-party, then local `src.*`), not mid-file after constants or helpers.

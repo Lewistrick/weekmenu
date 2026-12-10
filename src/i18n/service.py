@@ -79,25 +79,36 @@ async def load_catalog(language_code: str) -> Catalog:
     return catalog
 
 
+async def _upsert_texts(language_code: str, texts: dict[str, str]) -> None:
+    """Insert or update UI strings for one language in a single bulk query.
+
+    A row-per-``update_or_create`` loop costs about a second per language at
+    startup. The catalog is static, so one ``INSERT ... ON CONFLICT DO UPDATE``
+    per batch is equivalent and orders of magnitude faster.
+    """
+    rows = [
+        UIText(language_code=language_code, key=key, text=strip_icons(key, text))
+        for key, text in texts.items()
+    ]
+    if not rows:
+        return
+    await UIText.bulk_create(
+        rows,
+        batch_size=300,
+        update_fields=["text"],
+        on_conflict=["language_code", "key"],
+    )
+
+
 async def seed_english_texts() -> None:
     """Upsert English UI strings from ``catalog_en.TEXTS`` into the database."""
-    for key, text in TEXTS.items():
-        await UIText.update_or_create(
-            defaults={"text": strip_icons(key, text)},
-            language_code=DEFAULT_LANGUAGE_CODE,
-            key=key,
-        )
+    await _upsert_texts(DEFAULT_LANGUAGE_CODE, TEXTS)
     clear_translation_cache()
 
 
 async def seed_dutch_texts() -> None:
     """Upsert Dutch UI strings from ``catalog_nl.TEXTS`` into the database."""
-    for key, text in NL_TEXTS.items():
-        await UIText.update_or_create(
-            defaults={"text": strip_icons(key, text)},
-            language_code=DUTCH_LANGUAGE_CODE,
-            key=key,
-        )
+    await _upsert_texts(DUTCH_LANGUAGE_CODE, NL_TEXTS)
     clear_translation_cache()
 
 

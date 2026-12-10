@@ -536,7 +536,7 @@ async def test_inventory_category_sort_shows_headings(
     page = await test_client.get("/inventory?sort=category")
     plain = await test_client.get("/inventory?sort=name")
 
-    assert '<option value="category" selected>' in page.text
+    assert '<option selected="" value="category">' in page.text
     vegetables = page.text.index('<h3 class="category-heading">Vegetables</h3>')
     other = page.text.index('<h3 class="category-heading">No section</h3>')
     carrot = page.text.index('value="carrot"')

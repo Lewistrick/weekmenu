@@ -2,7 +2,7 @@
 
 {% block title %}{{ t('app.title.inventory') }}{% endblock %}
 
-{# Messages are shown below the header (scoped), not at the top. #}
+{# Messages are shown inside the Citry component, below the header. #}
 {% block global_flashes %}{% endblock %}
 
 {% block content %}
@@ -12,71 +12,10 @@
         <p class="page-lead">{{ t('inventory.lead') }}</p>
     </header>
 
-    {% with message_scope="inventory" %}
-    {% include "partials/flash-messages.html" %}
-    {% endwith %}
-    {% with warning_scope="inventory" %}
-    {% include "partials/flash-warnings.html" %}
-    {% endwith %}
-
-    <section class="recipe-section">
-        <div class="section-heading">
-            <h2 class="section-title">{{ t('inventory.section.add') }}</h2>
-        </div>
-        <form method="post" action="{{ base_path }}/inventory" class="inline-form">
-            <input type="hidden" name="sort" value="{{ sort }}" />
-            <div class="form-group">
-                <div class="ingredient-input item-row">
-                    <input type="text" name="ingredient" class="form-control" placeholder="{{ t('common.name') }}" required />
-                    <input type="number" name="quantity" class="form-control" placeholder="{{ t('common.amount') }}" min="0"
-                        step="any" required />
-                    <select name="unit" class="form-control grocery-unit-select" required aria-label="{{ t('common.unit') }}">
-                        {% for unit in units %}
-                        <option value="{{ unit.abbrev }}">{{ unit.abbrev }}</option>
-                        {% endfor %}
-                    </select>
-                    <div class="item-row-actions">
-                        <button type="submit" class="btn btn-sm icon-btn" title="{{ t('inventory.aria.add') }}"
-                            aria-label="{{ t('inventory.aria.add') }}">➕</button>
-                    </div>
-                </div>
-            </div>
-        </form>
-    </section>
-
-    <section class="recipe-section">
-        <div class="section-heading">
-            <h2 class="section-title">{{ t('inventory.section.yours') }}</h2>
-            <form method="get" action="{{ base_path }}/inventory" class="inline-field">
-                <label class="field-label" for="inventory-sort">{{ t('inventory.sort.label') }}</label>
-                <select id="inventory-sort" name="sort" class="form-control" onchange="this.form.submit()">
-                    {% for option in sort_options %}
-                    <option value="{{ option }}" {% if option == sort %}selected{% endif %}>{{ t('inventory.sort.' ~ option) }}</option>
-                    {% endfor %}
-                </select>
-            </form>
-        </div>
-        {% if inventory_items %}
-        {% set unit_abbrevs = units | map(attribute='abbrev') | list %}
-        {% if inventory_sections %}
-        {% for section in inventory_sections %}
-        <h3 class="category-heading">{{ section.name }}</h3>
-        <ul class="editable-list">
-            {% for row in section.entries %}
-            {% include "partials/inventory-item-row.html" %}
-            {% endfor %}
-        </ul>
-        {% endfor %}
-        {% else %}
-        <ul class="editable-list">
-            {% for row in inventory_items %}
-            {% include "partials/inventory-item-row.html" %}
-            {% endfor %}
-        </ul>
-        {% endif %}
-        {% else %}
-        <p class="search-placeholder">{{ t('inventory.empty') }}</p>
-        {% endif %}
-    </section>
+    {{ inventory_fragment | safe }}
 </div>
 {% endblock %}
+
+{% block extra_head %}{{ inventory_head | safe }}{% endblock %}
+
+{% block extra_body %}{{ inventory_body | safe }}{% endblock %}

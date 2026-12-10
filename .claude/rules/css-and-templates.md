@@ -145,12 +145,22 @@ The toggle JS lives in `base.html` and works globally via event delegation on
 `.inline-confirm-trigger` / `.inline-confirm-cancel`. Do not add per-page
 toggle scripts.
 
+On a migrated Citry page, keep the same inline-confirm markup: the trigger and
+cancel buttons still use the global `base.html` delegation, and only the confirm
+action (plus any direct-delete button for empty rows) is a Citry `@c-click`.
+Do not reimplement the show/hide toggle in a component handler.
+
 ### Flash messages
 
 Always thread flash scope through the partial or macro that owns the region.
 Do not add a bare `{% include "partials/flash-messages.html" %}` without a
 `message_scope` when one is available. The `editable_display` macro handles
 this automatically.
+
+On a migrated Citry page, render the messages inside the component as
+`.flash-banner` elements with `data-dismiss-after`. `base.html` owns the generic
+flash auto-dismiss (MutationObserver/timer, `.flash-dismiss` button), so it keeps
+working after Citry re-renders; do not add a per-page dismiss script.
 
 ## General DRY enforcement
 

@@ -8,6 +8,7 @@
     <link rel="icon" href="{{ base_path }}/favicon.ico" type="image/svg+xml">
     {% include "partials/stylesheets.html" %}
     <script src="{{ base_path }}/static/{{ static_url('vendor/htmx/htmx.min.js') }}"></script>
+    {% block extra_head %}{% endblock %}
 </head>
 
 <body>
@@ -140,7 +141,39 @@
                 }
             };
         })();
+
+        // Citry re-renders replace flash banners, so attach dismissal by
+        // attribute rather than through HTMX's one-time element processing.
+        (() => {
+            const dismiss = (banner) => banner.remove();
+            const arm = (banner) => {
+                if (banner.dataset.dismissArmed) return;
+                banner.dataset.dismissArmed = "true";
+                const delay = Number(banner.dataset.dismissAfter || 5000);
+                if (delay > 0) setTimeout(() => dismiss(banner), delay);
+            };
+            const scan = (root) => {
+                if (root.nodeType !== 1) return;
+                if (root.matches?.(".flash-banner[data-dismiss-after]")) arm(root);
+                root.querySelectorAll?.(".flash-banner[data-dismiss-after]").forEach(arm);
+            };
+
+            document.addEventListener("click", (event) => {
+                const button = event.target.closest(".flash-dismiss");
+                if (!button) return;
+                const banner = button.closest(".flash-banner");
+                if (banner) dismiss(banner);
+            });
+
+            new MutationObserver((mutations) => {
+                for (const mutation of mutations) {
+                    for (const node of mutation.addedNodes) scan(node);
+                }
+            }).observe(document.body, { childList: true, subtree: true });
+            document.querySelectorAll(".flash-banner[data-dismiss-after]").forEach(arm);
+        })();
     </script>
+    {% block extra_body %}{% endblock %}
     {% block scripts %}{% endblock %}
 </body>
 
