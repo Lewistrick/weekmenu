@@ -3,7 +3,7 @@
 import asyncio
 from dataclasses import dataclass
 
-from citry import Component
+from citry import CitryElement, Component
 from citry.ext.events import EventError, EventRequest
 from citry.ext.events.actions import Redirect
 from litestar import Request
@@ -147,7 +147,7 @@ async def build_inventory_row(
     messages: tuple[str, ...] = (),
     warnings: tuple[str, ...] = (),
     removed: bool = False,
-) -> "InventoryRowEntry":
+) -> CitryElement:
     """Load one inventory row as a standalone Citry component."""
     active_sort = normalize_inventory_sort(sort)
     if units is None:
@@ -187,7 +187,7 @@ async def build_inventory_page(
     sort: object = None,
     messages: list[str] | None = None,
     warnings: list[str] | None = None,
-) -> "InventoryPage":
+) -> CitryElement:
     """Load a user's inventory and prepare the Citry page component."""
     active_sort = normalize_inventory_sort(sort)
     items, unit_rows = await asyncio.gather(
@@ -263,7 +263,7 @@ async def build_inventory_page(
     )
 
 
-def serialize_inventory_page(page: "InventoryPage") -> tuple[str, str, str]:
+def serialize_inventory_page(page: CitryElement) -> tuple[str, str, str]:
     """Return the page fragment, its head tags, and its body scripts."""
     result = page.render().serialize_result(
         deps_strategy="document",
@@ -290,7 +290,7 @@ class InventoryRowEntry(Component):
 
     citry = citry
 
-    class Kwargs:
+    class Kwargs:  # ty: ignore[invalid-attribute-override]
         item_id: int = 0
         row: InventoryRowView | None = None
         units: tuple[str, ...] = ()
@@ -299,10 +299,10 @@ class InventoryRowEntry(Component):
         warnings: tuple[str, ...] = ()
         removed: bool = False
 
-    class Events:
+    class Events:  # ty: ignore[invalid-attribute-override]
         async def update_item(
             self, data: UpdateInventoryIn, request: EventRequest
-        ) -> "InventoryRowEntry | Redirect":
+        ) -> CitryElement | Redirect:
             """Update this row; fall back to a full refresh when a merge affects other rows."""
             owner_id = await _event_owner_id(request)
             success, message = await update_inventory_item(
@@ -338,7 +338,7 @@ class InventoryRowEntry(Component):
 
         async def delete_item(
             self, data: DeleteInventoryIn, request: EventRequest
-        ) -> "InventoryRowEntry":
+        ) -> CitryElement:
             """Delete this row and replace it with a small status row."""
             owner_id = await _event_owner_id(request)
             if await delete_inventory_item(owner_id, data.item_id):
@@ -456,7 +456,7 @@ class InventoryPage(Component):
 
     citry = citry
 
-    class Kwargs:
+    class Kwargs:  # ty: ignore[invalid-attribute-override]
         sections: tuple[InventorySectionView, ...] = ()
         units: tuple[str, ...] = ()
         sort: str = "updated_desc"
@@ -465,10 +465,10 @@ class InventoryPage(Component):
         warnings: tuple[str, ...] = ()
         has_rows: bool = False
 
-    class Events:
+    class Events:  # ty: ignore[invalid-attribute-override]
         async def add_item(
             self, data: AddInventoryIn, request: EventRequest
-        ) -> "InventoryPage":
+        ) -> CitryElement:
             """Add stock, merging into an existing ingredient/unit item."""
             owner_id = await _event_owner_id(request)
             success, message = await add_inventory_item(
@@ -485,7 +485,7 @@ class InventoryPage(Component):
 
         async def change_sort(
             self, data: SortInventoryIn, request: EventRequest
-        ) -> "InventoryPage":
+        ) -> CitryElement:
             """Re-render the page in the newly chosen order."""
             owner_id = await _event_owner_id(request)
             return await build_inventory_page(owner_id, sort=data.sort)

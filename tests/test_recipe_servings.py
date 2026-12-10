@@ -6,11 +6,12 @@ query parameter left the field empty, which in turn built an
 """
 
 from types import SimpleNamespace
+from typing import Any
 
 from src.controllers.recipes import RecipeController
 
 
-def _recipe(servings: object) -> SimpleNamespace:
+def _recipe(servings: object) -> Any:
     """Return a minimal stand-in exposing only ``.servings``."""
     return SimpleNamespace(servings=servings)
 

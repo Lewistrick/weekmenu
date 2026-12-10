@@ -764,7 +764,7 @@ async def test_marking_already_have_copies_item_to_inventory(
 
     item = await InventoryItem.get(owner_id=default_user.id, ingredient_id=eggs.id)
     assert item.quantity == 0
-    assert item.unit_id == (await _unit(default_user, "st")).id
+    assert item.unit_id == (await _unit(default_user, "st")).id  # ty: ignore[unresolved-attribute]
     line = await _line(default_user, eggs)
     assert line.status == GROCERY_STATUS_ALREADY_HAVE
     assert line.inventory_quantity == 0

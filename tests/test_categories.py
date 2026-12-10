@@ -327,7 +327,7 @@ async def test_delete_category_uncategorises_its_ingredients(
 
     assert "Section deleted." in response.text
     await carrot.refresh_from_db()
-    assert carrot.category_id is None
+    assert carrot.category_id is None  # ty: ignore[unresolved-attribute]
 
 
 @pytest.mark.asyncio
@@ -376,7 +376,7 @@ async def test_assign_ingredient_category_and_clear_it(
     assert response.status_code == 200
     assert response.text.lstrip().startswith('<section id="category-assignments"')
     await carrot.refresh_from_db()
-    assert carrot.category_id == veg.id
+    assert carrot.category_id == veg.id  # ty: ignore[unresolved-attribute]
     vegetables_group = response.text.split("Vegetables (1)", 1)[1]
     assert "carrot" in vegetables_group
 
@@ -384,7 +384,7 @@ async def test_assign_ingredient_category_and_clear_it(
         f"/categories/ingredient/{carrot.id}", data={"category_id": ""}
     )
     await carrot.refresh_from_db()
-    assert carrot.category_id is None
+    assert carrot.category_id is None  # ty: ignore[unresolved-attribute]
 
 
 @pytest.mark.asyncio
@@ -558,10 +558,10 @@ async def test_merging_ingredients_keeps_or_inherits_category(
     target = await Ingredient.create(owner=default_user, name="tomatoes")
     await merge_ingredients(default_user.id, source.id, target.id)
     await target.refresh_from_db()
-    assert target.category_id == veg.id
+    assert target.category_id == veg.id  # ty: ignore[unresolved-attribute]
 
     source = await Ingredient.create(owner=default_user, name="apple", category=veg)
     target = await Ingredient.create(owner=default_user, name="apples", category=fruit)
     await merge_ingredients(default_user.id, source.id, target.id)
     await target.refresh_from_db()
-    assert target.category_id == fruit.id
+    assert target.category_id == fruit.id  # ty: ignore[unresolved-attribute]

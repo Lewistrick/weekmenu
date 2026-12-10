@@ -113,6 +113,7 @@ def test_format_grocery_export_uses_plaintext_lines_per_shop() -> None:
                         ingredient_id=1, name="potatoes", unit="g", quantity=600.0
                     )
                 ],
+                "sections": [],
             }
         ],
     )
