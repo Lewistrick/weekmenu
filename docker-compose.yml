@@ -9,6 +9,8 @@ services:
     environment:
       APP_BASE_PATH: ${APP_BASE_PATH:-/weekmenu}
       DATABASE_URL: ${DATABASE_URL}
+      SESSION_COOKIE_KEY: ${SESSION_COOKIE_KEY:-session}
+      SESSION_COOKIE_PATH: ${SESSION_COOKIE_PATH:-/}
     env_file:
       - .env
     depends_on:
@@ -18,14 +20,14 @@ services:
       default: {}
       edge:
         aliases:
-          - weekmenu
+          - ${EDGE_ALIAS:-weekmenu}
     restart: unless-stopped
 
   postgres:
     image: postgres:16-alpine
     ports:
       # Localhost-only access for one-off migrations and debugging.
-      - "127.0.0.1:5432:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-weekmenu}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}
